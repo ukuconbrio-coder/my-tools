@@ -2,7 +2,8 @@
 // Each screen is a function that returns HTML. Buttons use data-action="..."
 // and are handled in one place (ACTIONS, at the bottom).
 
-import { CARDS, GROUPS, cardsFor, midiOf, prettyNote } from './cards.js';
+import { GROUPS, buildDeck, cardsFor, midiOf, prettyNote, oldNumberToId } from './cards.js';
+import { KEYS, keyById, describeTonic, tonicSyllable, keySignatureText } from './theory.js';
 import { staffSvg } from './staff.js';
 import * as audio from './audio.js';
 import * as progress from './progress.js';
@@ -13,19 +14,34 @@ const root = document.getElementById('app');
 // ---------- settings (remembered on the device) ----------
 const saved = progress.getSettings();
 const settings = {
+  key: keyById(saved.key) ? saved.key : 'Bb-major',
+  start: saved.start || 'all',     // 'tonic' = always start from do (major) / la (minor)
   groups: saved.groups || GROUPS.filter(g => g.on).map(g => g.id),
   direction: saved.direction || 'both',
   showBoth: !!saved.showBoth,
 };
 const saveSettings = () => progress.saveSettings(settings);
 
+// Progress saved by the first version used the printed card numbers (B-flat major).
+progress.renameCards(id => (/^\d+$/.test(id) ? oldNumberToId(Number(id)) : null));
+
+// The cards for the chosen key and starting option.
+let deck = buildDeck(settings.key, settings.start);
+const currentKey = () => keyById(settings.key);
+function changeDeck() {
+  deck = buildDeck(settings.key, settings.start);
+  saveSettings();
+}
+
 // ---------- session state ----------
 let screen = 'home';
 let session = null;   // the current practice or test round
 let lastResults = null;
+let showKeys = false;  // home screen: the key chooser is open
+let keyMode = currentKey().mode; // which list the key chooser shows: 'major' or 'minor'
 
 function selectedCards() {
-  return cardsFor(settings.groups, settings.direction);
+  return cardsFor(deck, settings.groups, settings.direction);
 }
 
 function startSession(mode, cards) {
@@ -54,7 +70,7 @@ function nextCard() {
   const dueIndex = s.again.findIndex(a => a.due <= s.turn && a.id !== s.card?.id);
   if (dueIndex >= 0) {
     const id = s.again.splice(dueIndex, 1)[0].id;
-    s.card = CARDS.find(c => c.id === id);
+    s.card = s.cards.find(c => c.id === id);
   } else {
     s.card = progress.pickWeighted(s.cards, s.card?.id);
   }
@@ -80,20 +96,54 @@ function markCard(got) {
 }
 
 // ---------- screens ----------
+function keyChooser() {
+  const list = KEYS.filter(k => k.mode === keyMode).map(k => `
+    <button class="chip key-chip" data-action="set-key" data-id="${k.id}" aria-pressed="${k.id === settings.key}">
+      ${k.label.replace(/ (major|minor)$/, '')}<small>${keySignatureText(k)}</small></button>`).join('');
+  const seg = (val, label) =>
+    `<button class="seg" data-action="key-mode" data-id="${val}" aria-pressed="${keyMode === val}">${label}</button>`;
+  return `<div class="key-chooser">
+      <div class="segs two">${seg('major', 'Major (do)')}${seg('minor', 'Minor (la)')}</div>
+      <div class="chips key-chips">${list}</div>
+    </div>`;
+}
+
 function homeScreen() {
   const count = selectedCards().length;
-  const chips = GROUPS.map(g => `
-    <button class="chip ${g.wide ? 'wide' : ''}" data-action="toggle-group" data-id="${g.id}"
-      aria-pressed="${settings.groups.includes(g.id)}">${g.label}</button>`).join('');
+  const key = currentKey();
+  const chips = GROUPS.map(g => {
+    const n = cardsFor(deck, [g.id], settings.direction).length;
+    return `
+    <button class="chip ${g.wide ? 'wide' : ''} ${n ? '' : 'empty'}" data-action="toggle-group" data-id="${g.id}"
+      aria-pressed="${settings.groups.includes(g.id)}">${g.label}${n ? '' : '<small>none</small>'}</button>`;
+  }).join('');
+  const startSeg = (val, label) => `
+    <button class="seg" data-action="start" data-id="${val}" aria-pressed="${settings.start === val}">${label}</button>`;
   const dir = (val, label) => `
     <button class="seg" data-action="direction" data-id="${val}" aria-pressed="${settings.direction === val}">${label}</button>`;
   return `
     <header class="home-head">
       <h1>Interval Singing</h1>
-      <p class="sub">B♭ major · do = B♭ below middle C</p>
+      <p class="sub">Movable do · treble clef</p>
     </header>
 
     <section class="panel">
+      <div class="panel-head">
+        <h2>Key</h2>
+        <button class="link" data-action="toggle-keys">${showKeys ? 'Done' : 'Change'}</button>
+      </div>
+      <button class="key-now" data-action="toggle-keys">
+        <span class="key-name">${key.label}</span>
+        <span class="key-info">${keySignatureText(key)} · ${describeTonic(key)}</span>
+      </button>
+      ${showKeys ? keyChooser() : ''}
+    </section>
+
+    <section class="panel">
+      <h2>Starting note</h2>
+      <div class="segs two start-segs">
+        ${startSeg('tonic', `Always start from ${tonicSyllable(key)}`)}${startSeg('all', 'All diatonic intervals')}
+      </div>
       <div class="panel-head">
         <h2>Intervals</h2>
         <div class="mini-btns">
@@ -145,16 +195,17 @@ function cardScreen() {
     <header class="bar">
       <button class="link" data-action="home">‹ Home</button>
       <span class="bar-title">${title}</span>
-      <span class="card-num">${c.extra ? 'Extra card' : 'Card ' + c.id}</span>
+      <span class="card-num">${c.pdfNum ? 'Card ' + c.pdfNum : ''}</span>
     </header>
 
     <article class="card">
       <div class="prompt">
+        <div class="key-tag">${currentKey().label}</div>
         <div class="interval">${c.name}${c.note ? ` <span class="iv-note">(${c.note})</span>` : ''}</div>
         <div class="dir ${c.up ? 'up' : 'down'}">${c.up ? '↑ up' : '↓ down'} from</div>
         <div class="from-syl">${c.fromSyl}</div>
       </div>
-      <div class="staff-wrap">${staffSvg(c.from, c.to, showTarget)}</div>
+      <div class="staff-wrap">${staffSvg(c.from, c.to, showTarget, currentKey().sig)}</div>
       ${answer}
     </article>
 
@@ -194,8 +245,10 @@ function resultsScreen() {
 }
 
 function progressScreen() {
+  const allCards = buildDeck(settings.key, 'all');
   const rows = GROUPS.map(g => {
-    const cards = CARDS.filter(c => c.group === g.id);
+    const cards = allCards.filter(c => c.group === g.id);
+    if (!cards.length) return '';
     const stats = cards.map(c => progress.cardStats(c.id)).filter(Boolean);
     const strong = stats.filter(s => s.box >= 3).length;
     const seen = stats.reduce((t, s) => t + s.seen, 0);
@@ -212,6 +265,7 @@ function progressScreen() {
   return `
     <header class="bar"><button class="link" data-action="home">‹ Home</button><span class="bar-title">My progress</span><span></span></header>
     <section class="panel">
+      <h2>${currentKey().label}</h2>
       <p class="hint">The bar fills as cards get easy (when you tap “I got it” a few times in a row). The number shows how often you tapped “I got it”.</p>
       <ul class="prog">${rows}</ul>
       ${tests ? `<h2>Recent tests</h2><ul class="tests">${tests}</ul>` : ''}
@@ -222,10 +276,11 @@ function progressScreen() {
 
 const SCREENS = { home: homeScreen, card: cardScreen, results: resultsScreen, progress: progressScreen };
 
-function render() {
+function render(keepPosition = false) {
   root.innerHTML = SCREENS[screen]();
-  window.scrollTo(0, 0);
+  if (!keepPosition) window.scrollTo(0, 0);
 }
+
 
 // ---------- button handling ----------
 const ACTIONS = {
@@ -238,6 +293,10 @@ const ACTIONS = {
   'all-groups': () => { settings.groups = GROUPS.map(g => g.id); saveSettings(); },
   'no-groups': () => { settings.groups = []; saveSettings(); },
   'direction': id => { settings.direction = id; saveSettings(); },
+  'toggle-keys': () => { showKeys = !showKeys; keyMode = currentKey().mode; },
+  'key-mode': mode => { keyMode = mode; },
+  'set-key': id => { settings.key = id; showKeys = false; changeDeck(); },
+  'start': val => { settings.start = val; changeDeck(); },
   'show-both': (id, el) => { settings.showBoth = el.checked; saveSettings(); },
   'practice': () => startSession('practice', selectedCards()),
   'test': () => {
@@ -246,7 +305,8 @@ const ACTIONS = {
   },
   'practice-missed': () => {
     const ids = [...new Set(lastResults.filter(a => !a.got).map(a => a.card.id))];
-    startSession('practice', CARDS.filter(c => ids.includes(c.id)));
+    startSession('practice', lastResults.map(a => a.card).filter((c, i, all) =>
+      ids.includes(c.id) && all.findIndex(x => x.id === c.id) === i));
   },
   'home': () => { screen = 'home'; },
   'progress': () => { screen = 'progress'; },
@@ -265,15 +325,17 @@ root.addEventListener('click', e => {
   const el = e.target.closest('[data-action]');
   if (!el || el.disabled || el.type === 'checkbox') return;
   audio.unlock(); // any tap wakes up sound on iOS
+  const before = screen;
   const keepScreen = ACTIONS[el.dataset.action](el.dataset.id, el) === false;
-  if (!keepScreen) render();
+  // stay at the same place on the page when tapping buttons on the home screen
+  if (!keepScreen) render(before === 'home' && screen === 'home');
 });
 
 root.addEventListener('change', e => {
   const el = e.target.closest('input[data-action]');
   if (!el) return;
   ACTIONS[el.dataset.action](el.dataset.id, el);
-  render();
+  render(true);
 });
 
 render();
