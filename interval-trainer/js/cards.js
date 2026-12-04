@@ -1,43 +1,42 @@
-// Music facts for the app: notes, solfege, interval names, and the card list.
-// Key: B-flat major, movable do, Do = B-flat below middle C (Bb3).
+// Builds the practice cards for a key.
+//
+// A card = a starting note and a target note, both in the key and in the singing range.
+//   - Intervals up to a perfect 12th, up or down.
+//   - Notes below the tonic only pair with notes up to the tonic (leading into it:
+//     ti-do, la-ti-do, sol-do in major; sol-la, fa-sol-la, mi-la in minor).
+//   - "Always start from do/la": the starting note must be the tonic (any octave).
 
 import { CARD_ROWS } from './cards-data.js';
+import { scaleNotes, intervalCode, keyById } from './theory.js';
 
-// Solfege for every note the app uses.
-// ′ (prime) = upper octave, as on the printed cards.
-// ͵ (low mark) = the octave below low Do.
-export const SOLFEGE = {
-  F3: 'sol͵', G3: 'la͵', A3: 'ti͵',
-  Bb3: 'do', C4: 're', D4: 'mi', Eb4: 'fa', F4: 'sol', G4: 'la', A4: 'ti',
-  Bb4: 'do′', C5: 're′', D5: 'mi′', Eb5: 'fa′', F5: 'sol′',
-};
+export { midiOf, prettyNote } from './theory.js';
 
-// Interval codes -> names (spelled the same way as on the cards)
-// and the practice group each one belongs to.
+// Interval codes -> names and the practice group each one belongs to.
 export const INTERVALS = {
-  m2:  { name: 'Minor 2nd',      group: 'm2' },
-  M2:  { name: 'Major 2nd',      group: 'M2' },
-  m3:  { name: 'Minor 3rd',      group: 'm3' },
-  M3:  { name: 'Major 3rd',      group: 'M3' },
-  P4:  { name: 'Perfect 4th',    group: 'P4' },
-  A4:  { name: 'Augmented 4th',  group: 'TT', note: 'tritone' },
-  d5:  { name: 'Diminished 5th', group: 'TT', note: 'tritone' },
-  P5:  { name: 'Perfect 5th',    group: 'P5' },
-  m6:  { name: 'Minor 6th',      group: 'm6' },
-  M6:  { name: 'Major 6th',      group: 'M6' },
-  m7:  { name: 'Minor 7th',      group: 'm7' },
-  M7:  { name: 'Major 7th',      group: 'M7' },
-  P8:  { name: 'Perfect octave', group: 'P8' },
-  m9:  { name: 'Minor 9th',      group: 'BIG' },
-  M9:  { name: 'Major 9th',      group: 'BIG' },
-  m10: { name: 'Minor 10th',     group: 'BIG' },
-  M10: { name: 'Major 10th',     group: 'BIG' },
-  P11: { name: 'Perfect 11th',   group: 'BIG' },
-  P12: { name: 'Perfect 12th',   group: 'BIG' },
+  m2:  { name: 'Minor 2nd',       group: 'm2' },
+  M2:  { name: 'Major 2nd',       group: 'M2' },
+  m3:  { name: 'Minor 3rd',       group: 'm3' },
+  M3:  { name: 'Major 3rd',       group: 'M3' },
+  P4:  { name: 'Perfect 4th',     group: 'P4' },
+  A4:  { name: 'Augmented 4th',   group: 'TT', note: 'tritone' },
+  d5:  { name: 'Diminished 5th',  group: 'TT', note: 'tritone' },
+  P5:  { name: 'Perfect 5th',     group: 'P5' },
+  m6:  { name: 'Minor 6th',       group: 'm6' },
+  M6:  { name: 'Major 6th',       group: 'M6' },
+  m7:  { name: 'Minor 7th',       group: 'm7' },
+  M7:  { name: 'Major 7th',       group: 'M7' },
+  P8:  { name: 'Perfect octave',  group: 'P8' },
+  m9:  { name: 'Minor 9th',       group: 'BIG' },
+  M9:  { name: 'Major 9th',       group: 'BIG' },
+  m10: { name: 'Minor 10th',      group: 'BIG' },
+  M10: { name: 'Major 10th',      group: 'BIG' },
+  P11: { name: 'Perfect 11th',    group: 'BIG' },
+  A11: { name: 'Augmented 11th',  group: 'BIG', note: 'tritone + octave' },
+  d12: { name: 'Diminished 12th', group: 'BIG', note: 'tritone + octave' },
+  P12: { name: 'Perfect 12th',    group: 'BIG' },
 };
 
-// The buttons she can switch on/off when choosing what to practice.
-// "on" = selected the very first time the app is opened.
+// The interval buttons on the home screen. "on" = selected the very first time.
 export const GROUPS = [
   { id: 'm2', label: 'min 2nd', on: true },
   { id: 'M2', label: 'Maj 2nd', on: true },
@@ -54,52 +53,52 @@ export const GROUPS = [
   { id: 'BIG', label: 'Beyond the octave', on: false, wide: true },
 ];
 
-const LETTER_STEPS = { C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6 };
-const LETTER_SEMIS = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const MAX_STEPS = 11; // a 12th
 
-// "Eb4" -> { letter: 'E', flat: true, octave: 4 }
-function parseNote(note) {
-  const m = /^([A-G])(b?)(\d)$/.exec(note);
-  return { letter: m[1], flat: m[2] === 'b', octave: Number(m[3]) };
+// Card numbers from the printed B-flat major deck, so she can find the paper card.
+const PDF_NUMBERS = new Map(CARD_ROWS.filter(r => r[0] <= 132).map(([num, , from, to]) => [`${from}-${to}`, num]));
+export const cardId = (keyId, from, to) => `${keyId}|${from}-${to}`;
+
+// start: 'tonic' (always start from do / la) or 'all' (all diatonic intervals)
+export function buildDeck(keyId, start) {
+  const notes = scaleNotes(keyById(keyId));
+  const tonicIndex = notes.find(n => n.isTonic && !n.below).index;
+  const cards = [];
+  for (const a of notes) {
+    if (start === 'tonic' && !a.isTonic) continue;
+    for (const b of notes) {
+      const steps = Math.abs(b.index - a.index);
+      if (steps === 0 || steps > MAX_STEPS) continue;
+      // notes below the tonic only lead into the tonic
+      if ((a.below && b.index > tonicIndex) || (b.below && a.index > tonicIndex)) continue;
+      const code = intervalCode(a, b);
+      const iv = INTERVALS[code];
+      cards.push({
+        id: cardId(keyId, a.id, b.id),
+        code,
+        name: iv.name,
+        note: iv.note || '',
+        group: iv.group,
+        up: b.midi > a.midi,
+        from: a.id,
+        to: b.id,
+        fromSyl: a.syl,
+        toSyl: b.syl,
+        pdfNum: keyId === 'Bb-major' ? PDF_NUMBERS.get(`${a.id}-${b.id}`) : undefined,
+      });
+    }
+  }
+  return cards;
 }
 
-// MIDI number (middle C = 60), used for sound.
-export function midiOf(note) {
-  const n = parseNote(note);
-  return 12 * (n.octave + 1) + LETTER_SEMIS[n.letter] - (n.flat ? 1 : 0);
-}
-
-// Position on the staff, counted in lines-and-spaces (C4 = 28, E4 = 30).
-export function staffStepOf(note) {
-  const n = parseNote(note);
-  return n.octave * 7 + LETTER_STEPS[n.letter];
-}
-
-// "Eb4" -> "E♭4" for display
-export function prettyNote(note) {
-  return note.replace('b', '♭');
-}
-
-export const CARDS = CARD_ROWS.map(([num, code, from, to]) => {
-  const up = midiOf(to) > midiOf(from);
-  const iv = INTERVALS[code];
-  return {
-    id: num,
-    code,
-    name: iv.name,
-    note: iv.note || '',
-    group: iv.group,
-    up,
-    from,
-    to,
-    fromSyl: SOLFEGE[from],
-    toSyl: SOLFEGE[to],
-    extra: num > 132, // not in the printed deck
-  };
-});
-
-export function cardsFor(groupIds, direction) {
-  return CARDS.filter(c =>
+export function cardsFor(deck, groupIds, direction) {
+  return deck.filter(c =>
     groupIds.includes(c.group) &&
     (direction === 'both' || (direction === 'up') === c.up));
+}
+
+// Old saved progress used the printed card numbers (B-flat major only). Map them to new ids.
+export function oldNumberToId(num) {
+  const row = CARD_ROWS.find(r => r[0] === num);
+  return row ? cardId('Bb-major', row[2], row[3]) : null;
 }

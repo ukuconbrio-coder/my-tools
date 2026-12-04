@@ -30,6 +30,17 @@ function save() {
 export function getSettings() { return data.settings; }
 export function saveSettings(s) { data.settings = s; save(); }
 
+// Rename saved cards (used once to convert progress saved by an older version of the app).
+// rename(oldId) returns the new id, or null to leave it as it is.
+export function renameCards(rename) {
+  let changed = false;
+  for (const [id, stats] of Object.entries(data.cards)) {
+    const newId = rename(id);
+    if (newId && newId !== id) { data.cards[newId] = stats; delete data.cards[id]; changed = true; }
+  }
+  if (changed) save();
+}
+
 export function cardStats(id) {
   return data.cards[id] || null;
 }

@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the device so it works offline.
 // When you change any file, bump VERSION so devices pick up the new copy.
-const VERSION = 'interval-trainer-v2';
+const VERSION = 'interval-trainer-v3';
 const FILES = [
   './',
   'index.html',
@@ -12,6 +12,7 @@ const FILES = [
   'js/glyphs.js',
   'js/progress.js',
   'js/staff.js',
+  'js/theory.js',
   'manifest.webmanifest',
   'icons/apple-touch-icon.png',
   'icons/icon-192.png',
